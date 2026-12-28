@@ -1,0 +1,77 @@
+# ==============================================================================
+# RBI Source Monitor — Docker Ignore Rules
+# ==============================================================================
+
+# --- Version control & CI ---
+.git/
+.gitignore
+.github/
+
+# --- Environment variables & secrets ---
+.env
+.env.*
+!.env.example
+*.env
+!*.env.example
+credentials.json
+token.json
+credentials/
+*client_secret*.json
+*gmail_token*.json
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+
+# --- Virtual environments ---
+.venv/
+.venv312/
+venv/
+env/
+
+# --- Python caches & build outputs ---
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Frontend dependencies & build outputs ---
+frontend/node_modules/
+frontend/dist/
+node_modules/
+
+# --- Local databases, backups, logs & runtime artifacts ---
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.dump
+*.sql.gz
+backup_*.json
+logs/
+data/
+reports/
+config/certs/
+
+# --- Scratch, tests, docs & editor files ---
+scratch/
+tests/
+docs/
+.vscode/
+.idea/
+.kilo/
+*.log
+*.log.*
+*.trace.zip
+*.md
+!README.md
+Dockerfile
+.dockerignore

@@ -1,0 +1,82 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --primary-navy: #0f172a;
+  --primary-blue: #1e3a8a;
+  --accent-blue: #2563eb;
+  --bg-main: #f8fafc;
+  --border-main: #e2e8f0;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+/* Status Pills */
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.2rem 0.625rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.025em;
+  text-transform: uppercase;
+}
+
+.status-pill-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 9999px;
+}
+
+/* Updated / Active */
+.status-pill.updated, .status-pill.active, .status-pill.sent {
+  background-color: #dcfce7;
+  color: #15803d;
+}
+.status-pill.updated .status-pill-dot, .status-pill.active .status-pill-dot, .status-pill.sent .status-pill-dot {
+  background-color: #16a34a;
+}
+
+/* No New Data / Neutral */
+.status-pill.no-new-data, .status-pill.neutral {
+  background-color: #f1f5f9;
+  color: #475569;
+}
+.status-pill.no-new-data .status-pill-dot, .status-pill.neutral .status-pill-dot {
+  background-color: #64748b;
+}
+
+/* Delayed / Warning */
+.status-pill.delayed, .status-pill.pending {
+  background-color: #fef3c7;
+  color: #b45309;
+}
+.status-pill.delayed .status-pill-dot, .status-pill.pending .status-pill-dot {
+  background-color: #d97706;
+}
+
+/* Error / Failed / Unavailable */
+.status-pill.error, .status-pill.failed, .status-pill.unavailable {
+  background-color: #fee2e2;
+  color: #b91c1c;
+}
+.status-pill.error .status-pill-dot, .status-pill.failed .status-pill-dot, .status-pill.unavailable .status-pill-dot {
+  background-color: #dc2626;
+}
+
+/* Verified / API */
+.status-pill.verified, .status-pill.api {
+  background-color: #dbeafe;
+  color: #1d4ed8;
+}
+.status-pill.verified .status-pill-dot, .status-pill.api .status-pill-dot {
+  background-color: #2563eb;
+}

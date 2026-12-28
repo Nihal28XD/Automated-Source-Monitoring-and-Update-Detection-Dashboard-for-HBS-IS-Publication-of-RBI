@@ -1,0 +1,89 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rbi-source-monitor"
+version = "1.0.0"
+description = "Automated source monitoring and update detection system for Reserve Bank of India statistical publications."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = [
+    "fastapi==0.124.4",
+    "uvicorn[standard]==0.33.0",
+    "pydantic==2.10.6",
+    "SQLAlchemy==2.0.51",
+    "psycopg==3.2.13",
+    "psycopg-binary==3.2.13",
+    "alembic==1.14.1",
+    "python-dotenv==1.0.1",
+    "requests==2.32.4",
+    "urllib3==2.2.3",
+    "certifi==2026.7.22",
+    "cryptography==47.0.0",
+    "beautifulsoup4==4.15.0",
+    "playwright==1.48.0",
+    "pandas==2.2.3",
+    "numpy==1.26.4",
+    "openpyxl==3.1.5",
+    "PyMuPDF==1.24.11",
+    "pypdf==5.9.0",
+    "python-dateutil==2.9.0.post0",
+    "tzdata==2026.3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.5",
+    "httpx==0.28.1",
+    "reportlab==4.4.3",
+    "ruff>=0.8.0",
+    "mypy>=1.13.0",
+]
+
+[tool.setuptools.packages.find]
+include = [
+    "application*",
+    "backend*",
+    "config*",
+    "database*",
+    "email_notifications*",
+    "scrapers*",
+    "services*",
+    "tools*",
+    "utils*",
+]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-m 'not live'"
+markers = [
+    "live: tests that contact live external government websites (must be run explicitly with -m live)",
+    "unit: isolated unit tests with no external network or production DB",
+    "integration: tests involving database/service integration",
+    "db_integration: tests exercising PostgreSQL or Alembic database operations",
+    "browser_fixture: Playwright browser tests using controlled local fixtures or route handlers",
+    "api: FastAPI endpoint tests",
+    "migration: Alembic migration and schema policy tests",
+]
+filterwarnings = [
+    "ignore:builtin type SwigPy:DeprecationWarning",
+    "ignore:builtin type swigvarlink:DeprecationWarning",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+exclude = ["venv", ".venv", ".venv312", "frontend", "alembic/versions", "data", "logs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true
+exclude = ["venv", "frontend", "alembic", "tests"]
