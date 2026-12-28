@@ -2,6 +2,8 @@
 
 The primary supported deployment target is **local Windows hosting** with PostgreSQL and a desktop session (required for visible interactive browser fallback). Docker is provided as an optional **headless-only** backend build.
 
+> **Release status note:** This repository is a release-candidate checkpoint — not yet certified production-ready. Review [docs/release-audit/failure-classification.md](release-audit/failure-classification.md) for current validation limits, remaining legacy offline test failures, and known issues before production deployment.
+
 ---
 
 ## 1. Prerequisites (Windows)
@@ -68,7 +70,9 @@ SMTP_PASSWORD=<app-password>
 NOTIFICATION_RECIPIENT=<recipient-email>
 ```
 
-> **Note:** For Gmail accounts with 2-Step Verification, generate a 16-character Google App Password for `SMTP_PASSWORD`. OAuth and HTTPS email providers are not used.
+> **Fail-closed behavior:** When `APP_ENV=production`, startup aborts if `AUTH_SESSION_SECRET` is missing or shorter than 32 characters, if plaintext `AUTH_PASSWORD` is used instead of `AUTH_PASSWORD_HASH`, or if no valid user accounts are configured.
+>
+> **SMTP note:** For Gmail accounts with 2-Step Verification, generate a 16-character Google App Password for `SMTP_PASSWORD`. OAuth and HTTPS email providers are not used.
 
 ---
 
@@ -89,17 +93,34 @@ powershell -ExecutionPolicy Bypass -File scripts\install_browser_dependencies.ps
 
 ---
 
-## 5. Apply Migrations Explicitly
+## 5. Database Migrations (Alembic)
 
-Always verify and apply Alembic migrations **before** starting or restarting the backend:
+The application does **not** run automatic DDL or silently call `metadata.create_all()` on PostgreSQL. On startup, it only logs a read-only warning if the database revision differs from Alembic head (`f7a8b9c0d1e2`).
+
+### 5A. Fresh Local Database Setup (Empty Database Only)
+
+For a brand-new, empty local database with no existing data:
 
 ```powershell
-alembic current
-alembic heads
-alembic upgrade head
+alembic heads          # Confirm expected head revision
+alembic upgrade head   # Create schema from initial migration to head
+alembic current        # Verify database is at head
 ```
 
-If a migration fails, **stop the deployment**, inspect the error, restore from backup if needed, and resolve the issue before launching the application. The application does not silently call `metadata.create_all()` on PostgreSQL.
+### 5B. Upgrading an Existing or Live Database (Backup & Explicit Approval Required)
+
+**Never** run `alembic upgrade head` against an existing or live database without taking a verified backup, testing the upgrade on a disposable restored copy, and receiving explicit approval.
+
+Follow the complete procedure in [docs/migration-runbook.md](migration-runbook.md):
+
+1. Stop the backend service so no active monitoring run writes to the database.
+2. Take a custom-format backup with `pg_dump -Fc` and record pre-migration row counts and SHA-256 baseline hashes.
+3. Verify backup archive readability with `pg_restore --list`.
+4. Restore into a **temporary disposable database** and dry-run `alembic upgrade head`.
+5. After explicit approval, apply `alembic upgrade head` to the live database.
+6. Verify the Alembic revision, column types, row counts, and SHA-256 hashes match the pre-migration snapshot.
+
+> **Current live checkpoint:** Existing live PostgreSQL database remains at revision `e6f7a8b9c0d1` while Alembic head is `f7a8b9c0d1e2` (`alter_sources_publication_name_to_text`). Backup → disposable restore → upgrade verification passed; the live upgrade remains pending separate approval.
 
 ---
 
@@ -122,6 +143,10 @@ uvicorn backend.app:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
 (Or `python -m backend.main`.)
+
+### Monitoring Execution Mode
+
+There is **no automatic monitoring scheduler**. Monitoring starts only via an explicit dashboard action or documented API request (`POST /api/monitoring/run` or `POST /api/tables/{table_number}/check`).
 
 ### Frontend
 
@@ -151,35 +176,43 @@ Serve `frontend/dist/` with a static server / reverse proxy (IIS, Nginx, Caddy) 
 Take a PostgreSQL backup before every upgrade or migration:
 
 ```powershell
-pg_dump -Fc -h 127.0.0.1 -U rbi_monitor rbi_monitor -f backup_rbi_monitor_YYYYMMDD.dump
+pg_dump -Fc --no-owner --no-acl -h 127.0.0.1 -U rbi_monitor rbi_monitor -f backup_rbi_monitor_YYYYMMDD.dump
+```
+
+Verify archive readability:
+
+```powershell
+pg_restore --list backup_rbi_monitor_YYYYMMDD.dump
 ```
 
 Restore if needed:
 
 ```powershell
-pg_restore -c -h 127.0.0.1 -U rbi_monitor -d rbi_monitor backup_rbi_monitor_YYYYMMDD.dump
+pg_restore --clean --if-exists --no-owner --no-acl -h 127.0.0.1 -U rbi_monitor -d rbi_monitor backup_rbi_monitor_YYYYMMDD.dump
 ```
 
 Also back up runtime artifact files under `data/artifacts/` separately from the Git repository.
 
 ---
 
-## 9. Updating the Application
+## 9. Updating an Existing Deployment
 
-1. Back up PostgreSQL (`pg_dump`).
+1. Follow [docs/migration-runbook.md](migration-runbook.md): back up PostgreSQL (`pg_dump`) and verify archive readability.
 2. Pull the latest code.
 3. Update Python deps: `pip install -r requirements.txt`.
-4. Check and apply migrations: `alembic current && alembic upgrade head`.
+4. Check pending migrations (`alembic current`, `alembic heads`), dry-run on a disposable restored DB, and apply `alembic upgrade head` only with approval.
 5. Rebuild frontend: `cd frontend && npm ci && npm run build`.
-6. Restart the backend process and verify `GET /api/health`.
+6. Restart the single-worker backend (`--workers 1`) and verify `GET /api/health`.
 
 ---
 
 ## 10. Optional Docker Build (Headless Backend Only)
+
+> **Verification status:** The Docker image build was **not** executed during the latest release-candidate audit because `com.docker.service` was stopped in the non-elevated Windows environment. Docker is optional for local Windows hosting.
 
 ```powershell
 docker build -t rbi-source-monitor-api .
 docker run --env-file .env -p 8000:8000 rbi-source-monitor-api
 ```
 
-`.dockerignore` prevents `.env`, local databases, logs, artifacts, virtual environments, `node_modules`, and certificate caches from entering the image. Run `alembic upgrade head` explicitly against PostgreSQL before running the container.
+`.dockerignore` prevents `.env`, local databases, logs, artifacts, virtual environments, `node_modules`, and certificate caches from entering the image. Apply PostgreSQL migrations explicitly before running the container against an existing database.
