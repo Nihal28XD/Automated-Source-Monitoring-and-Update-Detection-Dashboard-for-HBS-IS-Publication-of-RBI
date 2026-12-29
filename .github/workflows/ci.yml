@@ -14,6 +14,7 @@ jobs:
   backend:
     name: Backend Tests & Checks (Python 3.12)
     runs-on: ubuntu-latest
+
     services:
       postgres:
         image: postgres:18
@@ -35,6 +36,7 @@ jobs:
       NOTIFICATIONS_ENABLED: "false"
       HEADLESS_BROWSER: "true"
       LOG_LEVEL: WARNING
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -52,7 +54,8 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
-                - name: Apply database migrations
+
+      - name: Apply database migrations
         run: |
           python -m alembic upgrade head
 
@@ -64,9 +67,9 @@ jobs:
         run: |
           python -c "from backend.app import app; print('Loaded FastAPI routes:', len(app.routes))"
 
-      - name: Run unit, migration, and API tests (excludes live external-source tests)
+      - name: Run unit, migration, and API tests
         run: |
-          pytest -m "not live" \
+          python -m pytest -m "not live" \
             tests/test_database_migrations_policy.py \
             tests/test_api_auth_security.py \
             tests/test_smtp_loopback_integration.py \
@@ -79,9 +82,11 @@ jobs:
   frontend:
     name: Frontend Build & Tests (Node 22)
     runs-on: ubuntu-latest
+
     defaults:
       run:
         working-directory: frontend
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
