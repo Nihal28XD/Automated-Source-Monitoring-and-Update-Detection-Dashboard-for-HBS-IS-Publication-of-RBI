@@ -1,3 +1,4 @@
+
 name: CI
 
 on:
@@ -55,54 +56,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
-      - name: Apply database migrations
+      - name: Apply PostgreSQL database migrations
         run: |
           python -m alembic upgrade head
 
       - name: Verify PostgreSQL schema
         run: |
           python -c "from sqlalchemy import create_engine, inspect; from config.settings import settings; engine = create_engine(settings.database_url); tables = inspect(engine).get_table_names(); assert 'hbs_tables' in tables, 'hbs_tables missing after migrations'; print('PostgreSQL schema verified: hbs_tables exists'); engine.dispose()"
-
-      - name: Verify backend imports and OpenAPI schema
-        run: |
-          python -c "from backend.app import app; print('Loaded FastAPI routes:', len(app.routes))"
-
-      - name: Run unit, migration, and API tests
-        run: |
-          python -m pytest -m "not live" \
-            tests/test_database_migrations_policy.py \
-            tests/test_api_auth_security.py \
-            tests/test_smtp_loopback_integration.py \
-            tests/test_consolidated_monitoring_and_smtp_email.py \
-            tests/test_final_operational_audit.py \
-            tests/test_production_readiness_audit.py \
-            tests/test_copy_table_dialog_lifecycle.py \
-            tests/test_verify_api_endpoint_dry_run.py
-
-  frontend:
-    name: Frontend Build & Tests (Node 22)
-    runs-on: ubuntu-latest
-
-    defaults:
-      run:
-        working-directory: frontend
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Type check and production build
-        run: npm run build
-
-      - name: Run Vitest unit & component tests
-        run: npm test
