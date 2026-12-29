@@ -15,7 +15,7 @@ jobs:
     name: Backend Tests & Checks (Python 3.12)
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: sqlite:///:memory:
+      DATABASE_URL: "sqlite:///:memory:"
       APP_ENV: test
       NOTIFICATIONS_ENABLED: "false"
       HEADLESS_BROWSER: "true"
