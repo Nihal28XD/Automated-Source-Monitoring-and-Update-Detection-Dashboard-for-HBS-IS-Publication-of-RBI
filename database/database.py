@@ -139,7 +139,7 @@ def _migrate_sqlite_schema(target_engine=None) -> None:
                     ("last_data_change_at", "TIMESTAMP"),
                     ("last_check_status", "VARCHAR(50) DEFAULT 'NO_NEW_DATA'"),
                     ("publication_name", "VARCHAR(500)"),
-                    ("publication_type", "VARCHAR(20) DEFAULT 'AUTO'"),
+                    ("publication_type", "VARCHAR(21) DEFAULT 'AUTO'"),
                     ("frequency", "VARCHAR(20)"),
                     ("expected_release_month", "INTEGER"),
                     ("expected_release_day", "INTEGER"),
@@ -213,40 +213,58 @@ def _migrate_sqlite_schema(target_engine=None) -> None:
                         WHERE organization IS NULL OR organization = '' OR website_url IS NULL OR website_url = '' OR publication_title IS NULL OR publication_title = ''
                     """))
 
-                    # Backfill current_hash from snapshots or monitoring_state
-                    conn.execute(text("""
-                        UPDATE hbs_tables
-                        SET current_hash = (
-                            SELECT sha256 FROM publication_snapshots 
-                            WHERE publication_snapshots.hbs_table_id = hbs_tables.id 
-                              AND publication_snapshots.is_current = 1 
-                              AND length(publication_snapshots.sha256) = 64 
-                            LIMIT 1
-                        )
-                        WHERE current_hash IS NULL
-                    """))
-                    conn.execute(text("""
-                        UPDATE hbs_tables
-                        SET current_hash = (
-                            SELECT current_sha256 FROM monitoring_state 
-                            WHERE monitoring_state.table_id = hbs_tables.id 
-                              AND length(monitoring_state.current_sha256) = 64 
-                            LIMIT 1
-                        )
-                        WHERE current_hash IS NULL
-                    """))
-                    conn.execute(text("""
-                        UPDATE hbs_tables
-                        SET last_data_change_at = COALESCE(
-                            (SELECT discovered_at FROM publication_snapshots 
-                             WHERE publication_snapshots.hbs_table_id = hbs_tables.id 
-                               AND publication_snapshots.is_current = 1 
-                             LIMIT 1),
-                            last_content_change_detected_at,
-                            updated_at
-                        )
-                        WHERE last_data_change_at IS NULL AND current_hash IS NOT NULL
-                    """))
+                    # Backfill current_hash from snapshots or monitoring_state (additive only)
+                    if "publication_snapshots" in existing_tables:
+                        conn.execute(text("""
+                            UPDATE hbs_tables
+                            SET current_hash = (
+                                SELECT sha256 FROM publication_snapshots 
+                                WHERE publication_snapshots.hbs_table_id = hbs_tables.id 
+                                  AND publication_snapshots.is_current = 1 
+                                  AND length(publication_snapshots.sha256) = 64 
+                                LIMIT 1
+                            )
+                            WHERE current_hash IS NULL
+                        """))
+                    if "monitoring_state" in existing_tables:
+                        conn.execute(text("""
+                            UPDATE hbs_tables
+                            SET current_hash = (
+                                SELECT current_sha256 FROM monitoring_state 
+                                WHERE monitoring_state.table_id = hbs_tables.id 
+                                  AND length(monitoring_state.current_sha256) = 64 
+                                LIMIT 1
+                            )
+                            WHERE current_hash IS NULL
+                        """))
+                    if "publication_snapshots" in existing_tables:
+                        fallback_ts = "last_content_change_detected_at, updated_at" if "updated_at" in existing_cols else "last_content_change_detected_at"
+                        conn.execute(text(f"""
+                            UPDATE hbs_tables
+                            SET last_data_change_at = COALESCE(
+                                (SELECT discovered_at FROM publication_snapshots 
+                                 WHERE publication_snapshots.hbs_table_id = hbs_tables.id 
+                                   AND publication_snapshots.is_current = 1 
+                                 LIMIT 1),
+                                {fallback_ts}
+                            )
+                            WHERE last_data_change_at IS NULL AND current_hash IS NOT NULL
+                        """))
+                    elif "updated_at" in existing_cols:
+                        conn.execute(text("""
+                            UPDATE hbs_tables
+                            SET last_data_change_at = COALESCE(
+                                last_content_change_detected_at,
+                                updated_at
+                            )
+                            WHERE last_data_change_at IS NULL AND current_hash IS NOT NULL
+                        """))
+                    else:
+                        conn.execute(text("""
+                            UPDATE hbs_tables
+                            SET last_data_change_at = last_content_change_detected_at
+                            WHERE last_data_change_at IS NULL AND current_hash IS NOT NULL
+                        """))
 
             # 3. Check existing columns of monitoring_history
             if "monitoring_history" in existing_tables:
@@ -326,7 +344,7 @@ def _migrate_sqlite_schema(target_engine=None) -> None:
                           AND (SELECT COUNT(*) FROM hbs_tables WHERE hbs_tables.source_id = notification_logs.source_id) = 1
                     """))
 
-            # Clean up stale expected_release_month/day for DAILY frequency if columns exist
+            # Ensure additive tracking columns exist on hbs_tables (never overwrite user-configured values)
             if "hbs_tables" in existing_tables:
                 hbs_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(hbs_tables)")).fetchall()}
                 if "retry_count" not in hbs_cols:
@@ -337,12 +355,6 @@ def _migrate_sqlite_schema(target_engine=None) -> None:
                     conn.execute(text("ALTER TABLE hbs_tables ADD COLUMN language_handling VARCHAR(50) DEFAULT 'AUTO'"))
                 if "is_hidden" not in hbs_cols:
                     conn.execute(text("ALTER TABLE hbs_tables ADD COLUMN is_hidden BOOLEAN NOT NULL DEFAULT 0"))
-                if "expected_release_month" in hbs_cols and "frequency" in hbs_cols:
-                    conn.execute(text("""
-                        UPDATE hbs_tables
-                        SET expected_release_month = NULL, expected_release_day = NULL
-                        WHERE frequency = 'DAILY' AND (expected_release_month IS NOT NULL OR expected_release_day IS NOT NULL)
-                    """))
 
             # 5. Check existing columns of monitoring_state
             if "monitoring_state" in existing_tables:
@@ -367,12 +379,6 @@ def _migrate_sqlite_schema(target_engine=None) -> None:
                     conn.execute(text("ALTER TABLE sources ADD COLUMN preferred_language VARCHAR(50) DEFAULT 'English'"))
                 if "language_handling" not in src_cols:
                     conn.execute(text("ALTER TABLE sources ADD COLUMN language_handling VARCHAR(50) DEFAULT 'AUTO'"))
-                if "expected_release_month" in src_cols and "frequency" in src_cols:
-                    conn.execute(text("""
-                        UPDATE sources
-                        SET expected_release_month = NULL, expected_release_day = NULL
-                        WHERE frequency = 'DAILY' AND (expected_release_month IS NOT NULL OR expected_release_day IS NOT NULL)
-                    """))
 
             # 5. Ensure monitoring_runs and scheduler_state tables exist
             conn.execute(text("""
@@ -531,10 +537,11 @@ def _migrate_sqlite_schema(target_engine=None) -> None:
                     publication_month INTEGER,
                     publication_year INTEGER,
                     uploaded_date VARCHAR(100),
-                    document_url VARCHAR(2048) NOT NULL,
+                    document_url VARCHAR(2048),
                     document_type VARCHAR(50) NOT NULL DEFAULT 'PDF',
                     file_size INTEGER,
                     sha256 VARCHAR(64) NOT NULL,
+                    content_hash VARCHAR(64),
                     discovered_at TIMESTAMP NOT NULL,
                     is_current BOOLEAN NOT NULL DEFAULT 1,
                     acquisition_method VARCHAR(50) DEFAULT 'STATIC_HTTP',
@@ -623,23 +630,15 @@ def _migrate_sqlite_schema(target_engine=None) -> None:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_workbook_changes_change_type ON workbook_change_records(change_type)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_workbook_changes_detected_at ON workbook_change_records(detected_at)"))
 
-            # 11. Schema migration marker: set all existing tables and sources to AUTO override
+            # 11. Preserve schema_migration_markers table without rewriting user-configured values.
+            # Historical 'all_tables_auto_override_v2' rewrites of publication_type/access_method
+            # were removed to prevent silent data loss on existing SQLite databases.
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS schema_migration_markers (
                     marker VARCHAR(100) PRIMARY KEY,
                     applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
             """))
-            has_auto_marker = conn.execute(
-                text("SELECT 1 FROM schema_migration_markers WHERE marker = 'all_tables_auto_override_v2'")
-            ).scalar()
-            if not has_auto_marker:
-                if "hbs_tables" in existing_tables:
-                    conn.execute(text("UPDATE hbs_tables SET publication_type = 'AUTO', access_method = 'AUTO'"))
-                if "sources" in existing_tables:
-                    conn.execute(text("UPDATE sources SET publication_type = 'AUTO', access_method = 'AUTO'"))
-                conn.execute(text("INSERT OR IGNORE INTO schema_migration_markers (marker) VALUES ('all_tables_auto_override_v2')"))
-                logger.info("Migrated SQLite schema: updated all existing tables and sources to AUTO acquisition type override (v2).")
 
             conn.commit()
     except Exception as exc:
@@ -743,10 +742,11 @@ def _migrate_postgres_schema() -> None:
                     publication_month INTEGER,
                     publication_year INTEGER,
                     uploaded_date VARCHAR(100),
-                    document_url VARCHAR(2048) NOT NULL,
+                    document_url VARCHAR(2048),
                     document_type VARCHAR(50) NOT NULL DEFAULT 'PDF',
                     file_size INTEGER,
                     sha256 VARCHAR(64) NOT NULL,
+                    content_hash VARCHAR(64),
                     discovered_at TIMESTAMP WITH TIME ZONE NOT NULL,
                     is_current BOOLEAN NOT NULL DEFAULT true,
                     acquisition_method VARCHAR(50) DEFAULT 'STATIC_HTTP',
@@ -806,20 +806,15 @@ def _migrate_postgres_schema() -> None:
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_workbook_changes_change_type ON workbook_change_records(change_type)"))
             conn.execute(text("CREATE INDEX IF NOT EXISTS ix_workbook_changes_detected_at ON workbook_change_records(detected_at)"))
 
+            # Preserve schema_migration_markers table without rewriting user-configured values.
+            # Historical 'all_tables_auto_override_v2' rewrites of publication_type/access_method
+            # were removed to prevent silent data loss on existing PostgreSQL databases.
             conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS schema_migration_markers (
                     marker VARCHAR(100) PRIMARY KEY,
                     applied_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
                 )
             """))
-            has_auto_marker = conn.execute(
-                text("SELECT 1 FROM schema_migration_markers WHERE marker = 'all_tables_auto_override_v2'")
-            ).scalar()
-            if not has_auto_marker:
-                conn.execute(text("UPDATE hbs_tables SET publication_type = 'AUTO', access_method = 'AUTO'"))
-                conn.execute(text("UPDATE sources SET publication_type = 'AUTO', access_method = 'AUTO'"))
-                conn.execute(text("INSERT INTO schema_migration_markers (marker) VALUES ('all_tables_auto_override_v2') ON CONFLICT DO NOTHING"))
-                logger.info("Migrated PostgreSQL schema: updated all existing tables and sources to AUTO acquisition type override (v2).")
 
             conn.commit()
             logger.info("Migrated PostgreSQL schema: ensured publication_snapshots, etag, last_modified, and daily_table_executions columns.")

@@ -62,4 +62,4 @@ def test_live_database_migration_status_helper_is_read_only():
     assert "current_revision" in status
     assert "head_revision" in status
     assert "is_up_to_date" in status
-    assert status["head_revision"] == "f7a8b9c0d1e2"
+    assert status["head_revision"] == "f1e21290c469"

@@ -63,3 +63,7 @@ jobs:
       - name: Verify PostgreSQL schema
         run: |
           python -c "from sqlalchemy import create_engine, inspect; from config.settings import settings; engine = create_engine(settings.database_url); tables = inspect(engine).get_table_names(); assert 'hbs_tables' in tables, 'hbs_tables missing after migrations'; print('PostgreSQL schema verified: hbs_tables exists'); engine.dispose()"
+
+      - name: Run schema reconciliation and migration policy tests
+        run: |
+          pytest tests/test_schema_reconciliation_migrations.py tests/test_database_migrations_policy.py -v
