@@ -90,8 +90,21 @@ def _get_disposable_pg_admin_url() -> str:
     if raw.startswith("postgresql"):
         parsed = make_url(raw)
         if parsed.database and "test" in parsed.database.lower():
-            return str(parsed.set(database="postgres"))
+            return parsed.set(database="postgres").render_as_string(hide_password=False)
     return ""
+
+
+def test_disposable_pg_admin_url_preserves_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("TEST_POSTGRES_ADMIN_URL", raising=False)
+    monkeypatch.setenv(
+        "DATABASE_URL",
+        "postgresql+psycopg://postgres:postgres-secret@localhost:5432/rbi_monitor_test",
+    )
+
+    admin_url = make_url(_get_disposable_pg_admin_url())
+
+    assert admin_url.database == "postgres"
+    assert admin_url.password == "postgres-secret"
 
 
 @pytest.fixture
