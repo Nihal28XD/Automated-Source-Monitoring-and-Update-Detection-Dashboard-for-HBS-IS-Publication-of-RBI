@@ -126,7 +126,7 @@ Key backend variables in `.env`:
 
 ### 4. Database migrations (Alembic)
 
-Normal application startup does **not** alter database tables — it only logs a read-only warning if behind Alembic head (`f7a8b9c0d1e2`).
+Normal application startup does **not** alter database tables — it only logs a read-only warning if behind Alembic head (`f1e21290c469`).
 
 - **Fresh empty local database:**
   ```powershell
@@ -209,7 +209,7 @@ npm test        # Runs Vitest component and auth-flow tests (20 files, 142 tests
 - **Verified in latest release-candidate audit:** Backend auth security (`9/9`), real-browser login/session/CSRF/logout E2E, frontend build + Vitest (`142/142`), publication matching & async cleanup (`21/21`), core offline regression suites, local SPA/blob/popup acquisition fixtures, backup → disposable restore → Alembic upgrade verification, and 3/3 explicit `@pytest.mark.live` checks (Census SSL, Census SRS Bulletin API, PMGSY Table 150).
 - **Remaining offline backend test failures:** **~168 legacy tests** across older test files fail under the strict offline isolation guard (mostly older `requests.Session.request` mocks, truncated `%PDF-1.4` stubs, or obsolete daytime-window expectations) plus unresolved `tests/test_same_request_acquisition_grouping.py::test_failed_shared_request_records_failure_without_corrupting_others`. Full catalog in [docs/release-audit/failure-classification.md](docs/release-audit/failure-classification.md).
 - **Limited live-source verification:** Only 3 live tests were run (`censusindia.gov.in`, `udiseplus.gov.in`, PMGSY); this does not certify all external government portals. `InsecureRequestWarning` was observed during the `censusindia.gov.in` live adapter check.
-- **Live PostgreSQL migration pending approval:** Existing database remains at `e6f7a8b9c0d1` (Alembic head: `f7a8b9c0d1e2`). Apply only with explicit approval using [docs/migration-runbook.md](docs/migration-runbook.md).
+- **Live PostgreSQL migration pending approval:** Existing database remains at `f7a8b9c0d1e2` (Alembic head: `f1e21290c469`). The only pending migration is `f1e21290c469` (`reconcile_orm_schema`, forward-only). Apply only with explicit approval using [docs/migration-runbook.md](docs/migration-runbook.md).
 - **Single-worker constraint:** `--workers 1` required for initial deployment until revocation and rate-limit state move to a shared store.
 - **Optional Docker build:** Not verified in the latest audit environment (`com.docker.service` stopped); Windows local hosting is the primary supported target.
 
@@ -220,7 +220,7 @@ npm test        # Runs Vitest component and auth-flow tests (20 files, 142 tests
 - [docs/architecture.md](docs/architecture.md) — system layers, manual monitoring lifecycle, baseline vs. optional Excel diff, matching/validation pipeline
 - [docs/api.md](docs/api.md) — all 61 registered REST endpoints, auth/CSRF model, error responses
 - [docs/deployment.md](docs/deployment.md) — Windows hosting, env config, fresh vs. existing DB migrations, single-worker constraint, optional Docker notes
-- [docs/migration-runbook.md](docs/migration-runbook.md) — step-by-step live PostgreSQL backup, disposable restore, migration, and rollback runbook (`e6f7a8b9c0d1` → `f7a8b9c0d1e2`)
+- [docs/migration-runbook.md](docs/migration-runbook.md) — step-by-step live PostgreSQL backup, disposable restore, migration, and rollback runbook (`f7a8b9c0d1e2` → `f1e21290c469`)
 - [docs/developer-guide.md](docs/developer-guide.md) — layout, conventions, adding strategies/adapters/endpoints, offline test guard
 - [docs/release-audit/failure-classification.md](docs/release-audit/failure-classification.md) — preserved failure classification, live-test record, and known limitations
 

@@ -95,7 +95,7 @@ powershell -ExecutionPolicy Bypass -File scripts\install_browser_dependencies.ps
 
 ## 5. Database Migrations (Alembic)
 
-The application does **not** run automatic DDL or silently call `metadata.create_all()` on PostgreSQL. On startup, it only logs a read-only warning if the database revision differs from Alembic head (`f7a8b9c0d1e2`).
+The application does **not** run automatic DDL or silently call `metadata.create_all()` on PostgreSQL. On startup, it only logs a read-only warning if the database revision differs from Alembic head (`f1e21290c469`).
 
 ### 5A. Fresh Local Database Setup (Empty Database Only)
 
@@ -120,7 +120,7 @@ Follow the complete procedure in [docs/migration-runbook.md](migration-runbook.m
 5. After explicit approval, apply `alembic upgrade head` to the live database.
 6. Verify the Alembic revision, column types, row counts, and SHA-256 hashes match the pre-migration snapshot.
 
-> **Current live checkpoint:** Existing live PostgreSQL database remains at revision `e6f7a8b9c0d1` while Alembic head is `f7a8b9c0d1e2` (`alter_sources_publication_name_to_text`). Backup → disposable restore → upgrade verification passed; the live upgrade remains pending separate approval.
+> **Current live checkpoint:** Existing live PostgreSQL database remains at revision `f7a8b9c0d1e2` while repository Alembic head is `f1e21290c469` (`reconcile_orm_schema`, forward-only). The only pending migration is `f1e21290c469`; the live database upgrade has **not** been applied and remains pending separate approval.
 
 ---
 

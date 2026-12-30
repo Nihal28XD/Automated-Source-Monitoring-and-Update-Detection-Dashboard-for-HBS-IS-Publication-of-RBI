@@ -1,9 +1,9 @@
-# PostgreSQL Migration Runbook (`e6f7a8b9c0d1` -> `f1e21290c469`)
+# PostgreSQL Migration Runbook (`f7a8b9c0d1e2` -> `f1e21290c469`)
 
 > **Current live state (verified read-only):**
-> - Live PostgreSQL revision: `e6f7a8b9c0d1`
+> - Live PostgreSQL revision: `f7a8b9c0d1e2`
 > - Repository Alembic head: `f1e21290c469` (`reconcile_orm_schema`, forward-only)
-> - Pending revisions from `e6f7a8b9c0d1`: `f7a8b9c0d1e2` (`alter_sources_publication_name_to_text`) -> `f1e21290c469` (`reconcile_orm_schema`)
+> - Pending revision: only `f1e21290c469` (`reconcile_orm_schema`)
 > - Do **not** run migrations automatically during app startup or use `alembic stamp head`. Execute as a separate explicitly approved maintenance step.
 
 ---
@@ -106,7 +106,7 @@ dropdb -h 127.0.0.1 -p 5432 -U rbi_monitor rbi_monitor_mig_test
 
 ```powershell
 # Confirm .env points to the target live PostgreSQL DB
-alembic current   # Expect: e6f7a8b9c0d1
+alembic current   # Expect: f7a8b9c0d1e2
 alembic heads     # Expect: f1e21290c469 (head)
 alembic upgrade head
 ```
@@ -165,7 +165,7 @@ Revision `f1e21290c469` (`reconcile_orm_schema`) is **forward-only** and its `do
 ```powershell
 # Stop backend service first
 pg_restore --clean --if-exists --no-owner --no-acl -h 127.0.0.1 -p 5432 -U rbi_monitor -d rbi_monitor "backup_rbi_monitor_$timestamp.dump"
-alembic current   # Expect: e6f7a8b9c0d1
+alembic current   # Expect: f7a8b9c0d1e2
 ```
 
 Verify row counts and SHA-256 hashes match `pre_migration_integrity_$timestamp.txt` before restarting the backend.

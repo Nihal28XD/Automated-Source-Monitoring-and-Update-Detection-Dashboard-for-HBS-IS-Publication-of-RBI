@@ -25,6 +25,8 @@ Run **exactly one** backend worker (`uvicorn backend.app:app --host 127.0.0.1 --
 - Reproducible backup -> disposable restore -> upgrade -> row/hash verification passed.
 - Apply to the live database only as a separately approved maintenance step using `docs/migration-runbook.md`.
 
+> *Historical audit note:* The revision numbers above describe the live database and Alembic head at the time of that earlier audit (2026-12-28). See [docs/migration-runbook.md](../migration-runbook.md) for the latest verified checkpoint.
+
 ### Live-Source Verification Record (Explicit `@pytest.mark.live` Opt-In)
 3/3 live tests passed on 2026-12-28 (`ALLOW_LIVE_NETWORK=1 pytest -m live`):
 - `tests/test_acceptance_order.py::test_01_ssl_verification_on_census_and_udise`: PASSED
