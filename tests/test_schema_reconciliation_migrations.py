@@ -189,9 +189,39 @@ def _verify_pg_schema_matches_orm(engine: Engine) -> None:
             )
 
 
-def _seed_pg_e6f7_dataset(engine: Engine) -> None:
-    """Seed representative user configurations, URLs, hashes, snapshots, and baselines at e6f7a8b9c0d1."""
+def _seed_pg_dataset_for_revision(engine: Engine, start_rev: str) -> dict[str, str | None]:
+    """Seed representative non-AUTO configs, URLs, acquisition settings, snapshots, and baselines
+    BEFORE upgrading from start_rev to head.
+    """
+    insp = inspect(engine)
+    hbs_cols = {c["name"] for c in insp.get_columns("hbs_tables")}
+    has_is_hidden = "is_hidden" in hbs_cols
+    has_simplified = "current_hash" in hbs_cols
+    has_snapshots = insp.has_table("publication_snapshots")
+
     now = datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
+    expected = {
+        "source_url": "https://mospi.gov.in/data",
+        "source_publication_type": "PDF",
+        "source_access_method": "HTML",
+        "source_api_url": "https://api.mospi.gov.in/cpi",
+        "source_api_parameters": '{"series":"all"}',
+        "source_api_status": "VERIFIED",
+        "table_monitoring_endpoint_url": "https://mospi.gov.in/cpi/endpoint",
+        "table_publication_type": "EXCEL",
+        "table_access_method": "API",
+        "table_publication_target": "CPI Combined",
+        "table_publication_keywords": "cpi,consumer",
+        "table_api_url": "https://api.mospi.gov.in/cpi/v1",
+        "table_api_parameters": '{"base":2012}',
+        "monitoring_state_sha256": VALID_SHA_A,
+        "monitoring_history_hash": VALID_SHA_A,
+        "table_current_hash": VALID_SHA_A,
+        "snapshot_sha256": VALID_SHA_A if has_snapshots else None,
+        "snapshot_content_hash": VALID_SHA_B if has_snapshots else None,
+        "snapshot_document_url": "https://mospi.gov.in/cpi/nov2026.xlsx" if has_snapshots else None,
+    }
+
     with engine.begin() as conn:
         conn.execute(
             text(
@@ -201,33 +231,57 @@ def _seed_pg_e6f7_dataset(engine: Engine) -> None:
                     publication_type, frequency, access_method, api_url, api_parameters,
                     api_status, failure_count, active, created_at, updated_at
                 ) VALUES (
-                    1, 'MoSPI', 'Ministry of Statistics', 'https://mospi.gov.in/data', 'CPI Bulletin',
-                    'PDF', 'MONTHLY', 'HTML', 'https://api.mospi.gov.in/cpi', '{"series":"all"}',
+                    1, 'MoSPI', 'Ministry of Statistics', :src_url, 'CPI Bulletin',
+                    'PDF', 'MONTHLY', 'HTML', :src_api, :src_params,
                     'VERIFIED', 0, true, :now, :now
                 )
                 """
             ),
-            {"now": now},
+            {
+                "src_url": expected["source_url"],
+                "src_api": expected["source_api_url"],
+                "src_params": expected["source_api_parameters"],
+                "now": now,
+            },
         )
+
+        cols = [
+            "id", "table_number", "table_name", "publication_name", "publication_type",
+            "frequency", "access_method", "monitoring_endpoint_url", "publication_target",
+            "publication_keywords", "api_url", "api_parameters", "api_status",
+            "retry_count", "active", "source_id", "created_at", "updated_at",
+        ]
+        vals = [
+            "10", "'001'", "'All-India CPI'", "'CPI Bulletin'", "'EXCEL'",
+            "'MONTHLY'", "'API'", ":tbl_ep", ":tbl_target",
+            ":tbl_kw", ":tbl_api", ":tbl_params", "'VERIFIED'",
+            "0", "true", "1", ":now", ":now",
+        ]
+        params: dict = {
+            "tbl_ep": expected["table_monitoring_endpoint_url"],
+            "tbl_target": expected["table_publication_target"],
+            "tbl_kw": expected["table_publication_keywords"],
+            "tbl_api": expected["table_api_url"],
+            "tbl_params": expected["table_api_parameters"],
+            "now": now,
+        }
+        if has_is_hidden:
+            cols.append("is_hidden")
+            vals.append("false")
+        if has_simplified:
+            cols.extend([
+                "organization", "website_url", "publication_title",
+                "current_hash", "last_data_change_at", "last_check_status",
+            ])
+            vals.extend([
+                "'Ministry of Statistics'", "'https://mospi.gov.in/cpi'",
+                "'Consumer Price Index'", ":sha", ":now", "'NO_NEW_DATA'",
+            ])
+            params["sha"] = VALID_SHA_A
+
         conn.execute(
-            text(
-                """
-                INSERT INTO hbs_tables (
-                    id, table_number, table_name, organization, website_url, publication_title,
-                    current_hash, last_data_change_at, last_check_status, publication_name,
-                    publication_type, frequency, access_method, monitoring_endpoint_url,
-                    publication_target, publication_keywords, api_url, api_parameters,
-                    api_status, retry_count, active, is_hidden, source_id, created_at, updated_at
-                ) VALUES (
-                    10, '001', 'All-India CPI', 'Ministry of Statistics', 'https://mospi.gov.in/cpi',
-                    'Consumer Price Index', :sha, :now, 'NO_NEW_DATA', 'CPI Bulletin',
-                    'EXCEL', 'MONTHLY', 'API', 'https://mospi.gov.in/cpi/endpoint',
-                    'CPI Combined', 'cpi,consumer', 'https://api.mospi.gov.in/cpi/v1', :api_params,
-                    'VERIFIED', 0, true, false, 1, :now, :now
-                )
-                """
-            ),
-            {"sha": VALID_SHA_A, "now": now, "api_params": '{"base":2012}'},
+            text(f"INSERT INTO hbs_tables ({', '.join(cols)}) VALUES ({', '.join(vals)})"),
+            params,
         )
         conn.execute(
             text(
@@ -237,21 +291,6 @@ def _seed_pg_e6f7_dataset(engine: Engine) -> None:
                 """
             ),
             {"sha": VALID_SHA_A, "now": now},
-        )
-        conn.execute(
-            text(
-                """
-                INSERT INTO publication_snapshots (
-                    id, hbs_table_id, publication_label, publication_period, document_url,
-                    document_type, sha256, content_hash, discovered_at, is_current,
-                    acquisition_method, created_at, updated_at
-                ) VALUES (
-                    1, 10, 'CPI Nov 2026', '2026-11', 'https://mospi.gov.in/cpi/nov2026.xlsx',
-                    'EXCEL', :sha, :csha, :now, true, 'API', :now, :now
-                )
-                """
-            ),
-            {"sha": VALID_SHA_A, "csha": VALID_SHA_B, "now": now},
         )
         conn.execute(
             text(
@@ -266,6 +305,91 @@ def _seed_pg_e6f7_dataset(engine: Engine) -> None:
             ),
             {"sha": VALID_SHA_A, "now": now},
         )
+        if has_snapshots:
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO publication_snapshots (
+                        id, hbs_table_id, publication_label, publication_period, document_url,
+                        document_type, sha256, content_hash, discovered_at, is_current,
+                        acquisition_method, created_at, updated_at
+                    ) VALUES (
+                        1, 10, 'CPI Nov 2026', '2026-11', :doc_url,
+                        'EXCEL', :sha, :csha, :now, true, 'API', :now, :now
+                    )
+                    """
+                ),
+                {
+                    "doc_url": expected["snapshot_document_url"],
+                    "sha": VALID_SHA_A,
+                    "csha": VALID_SHA_B,
+                    "now": now,
+                },
+            )
+    return expected
+
+
+def _seed_pg_e6f7_dataset(engine: Engine) -> None:
+    """Seed representative user configurations, URLs, hashes, snapshots, and baselines at e6f7a8b9c0d1."""
+    _seed_pg_dataset_for_revision(engine, "e6f7a8b9c0d1")
+
+
+def _assert_pg_urls_and_baselines_preserved(engine: Engine, expected: dict[str, str | None]) -> None:
+    with engine.connect() as conn:
+        src = conn.execute(
+            text("SELECT source_url, api_url, api_parameters, api_status FROM sources WHERE id = 1")
+        ).mappings().one()
+        assert src["source_url"] == expected["source_url"]
+        assert src["api_url"] == expected["source_api_url"]
+        assert src["api_parameters"] == expected["source_api_parameters"]
+        assert src["api_status"] == expected["source_api_status"]
+
+        tbl = conn.execute(
+            text(
+                "SELECT monitoring_endpoint_url, publication_target, publication_keywords, "
+                "api_url, api_parameters, current_hash FROM hbs_tables WHERE id = 10"
+            )
+        ).mappings().one()
+        assert tbl["monitoring_endpoint_url"] == expected["table_monitoring_endpoint_url"]
+        assert tbl["publication_target"] == expected["table_publication_target"]
+        assert tbl["publication_keywords"] == expected["table_publication_keywords"]
+        assert tbl["api_url"] == expected["table_api_url"]
+        assert tbl["api_parameters"] == expected["table_api_parameters"]
+        assert tbl["current_hash"] == expected["table_current_hash"]
+
+        ms = conn.execute(
+            text("SELECT current_sha256 FROM monitoring_state WHERE table_id = 10")
+        ).scalar_one()
+        assert ms == expected["monitoring_state_sha256"]
+
+        hist = conn.execute(
+            text("SELECT status, hash_value FROM monitoring_history WHERE id = 1")
+        ).mappings().one()
+        assert hist["status"] == "NO_NEW_DATA"
+        assert hist["hash_value"] == expected["monitoring_history_hash"]
+
+        if expected["snapshot_sha256"] is not None:
+            snap = conn.execute(
+                text("SELECT sha256, content_hash, document_url FROM publication_snapshots WHERE id = 1")
+            ).mappings().one()
+            assert snap["sha256"] == expected["snapshot_sha256"]
+            assert snap["content_hash"] == expected["snapshot_content_hash"]
+            assert snap["document_url"] == expected["snapshot_document_url"]
+
+
+def _assert_pg_types_preserved(engine: Engine, expected: dict[str, str | None]) -> None:
+    with engine.connect() as conn:
+        src = conn.execute(
+            text("SELECT publication_type, access_method FROM sources WHERE id = 1")
+        ).mappings().one()
+        assert src["publication_type"] == expected["source_publication_type"]
+        assert src["access_method"] == expected["source_access_method"]
+
+        tbl = conn.execute(
+            text("SELECT publication_type, access_method FROM hbs_tables WHERE id = 10")
+        ).mappings().one()
+        assert tbl["publication_type"] == expected["table_publication_type"]
+        assert tbl["access_method"] == expected["table_access_method"]
 
 
 def _assert_pg_e6f7_dataset_preserved(engine: Engine) -> None:
@@ -440,6 +564,59 @@ def test_postgres_upgrade_from_each_existing_revision_matches_orm(disposable_pg_
     engine = create_engine(disposable_pg_url)
     try:
         _verify_pg_schema_matches_orm(engine)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "start_rev",
+    ["c4d8e92f1b0a", "d5e6f7a8b9c0", "e6f7a8b9c0d1", "f7a8b9c0d1e2"],
+)
+def test_postgres_populated_upgrade_preserves_config_and_baselines(disposable_pg_url: str, start_rev: str):
+    """Non-AUTO configs seeded at or after c4d8e92f1b0a survive upgrade to head unchanged."""
+    cfg = _make_alembic_cfg(disposable_pg_url)
+    command.upgrade(cfg, start_rev)
+
+    engine = create_engine(disposable_pg_url)
+    try:
+        expected = _seed_pg_dataset_for_revision(engine, start_rev)
+        command.upgrade(cfg, "head")
+        _assert_pg_urls_and_baselines_preserved(engine, expected)
+        _assert_pg_types_preserved(engine, expected)
+        _verify_pg_schema_matches_orm(engine)
+
+        # Repeated upgrade head is a safe no-op
+        command.upgrade(cfg, "head")
+        _assert_pg_urls_and_baselines_preserved(engine, expected)
+        _assert_pg_types_preserved(engine, expected)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("start_rev", ["9c1d3cdb7960", "1eb0d9315a5c"])
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Historical revision c4d8e92f1b0a unconditionally executes "
+        "UPDATE hbs_tables/sources SET publication_type = 'AUTO', access_method = 'AUTO'. "
+        "Historical migrations must remain untouched; direct upgrade from pre-c4d8e92f1b0a "
+        "populated databases overwrites non-AUTO values until a guarded upgrade path is adopted."
+    ),
+)
+def test_postgres_pre_c4d8_populated_upgrade_preserves_types(disposable_pg_url: str, start_rev: str):
+    """Characterizes the exact overwrite when upgrading populated DBs from before c4d8e92f1b0a."""
+    cfg = _make_alembic_cfg(disposable_pg_url)
+    command.upgrade(cfg, start_rev)
+
+    engine = create_engine(disposable_pg_url)
+    try:
+        expected = _seed_pg_dataset_for_revision(engine, start_rev)
+        command.upgrade(cfg, "head")
+        # URLs, API settings, monitoring_state, monitoring_history, and backfilled current_hash survive:
+        _assert_pg_urls_and_baselines_preserved(engine, expected)
+        _verify_pg_schema_matches_orm(engine)
+        # Expected to fail due to historical c4d8e92f1b0a unconditional AUTO rewrite:
+        _assert_pg_types_preserved(engine, expected)
     finally:
         engine.dispose()
 
