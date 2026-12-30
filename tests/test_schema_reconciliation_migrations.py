@@ -594,29 +594,198 @@ def test_postgres_populated_upgrade_preserves_config_and_baselines(disposable_pg
 
 
 @pytest.mark.parametrize("start_rev", ["9c1d3cdb7960", "1eb0d9315a5c"])
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Historical revision c4d8e92f1b0a unconditionally executes "
-        "UPDATE hbs_tables/sources SET publication_type = 'AUTO', access_method = 'AUTO'. "
-        "Historical migrations must remain untouched; direct upgrade from pre-c4d8e92f1b0a "
-        "populated databases overwrites non-AUTO values until a guarded upgrade path is adopted."
-    ),
-)
-def test_postgres_pre_c4d8_populated_upgrade_preserves_types(disposable_pg_url: str, start_rev: str):
-    """Characterizes the exact overwrite when upgrading populated DBs from before c4d8e92f1b0a."""
+def test_postgres_pre_c4d8_populated_upgrade_blocked_without_partial_changes(
+    disposable_pg_url: str, start_rev: str
+):
+    """Fail-closed guard blocks upgrades crossing c4d8e92f1b0a on populated pre-c4d8 DBs.
+
+    Verifies:
+    - RuntimeError reports current revision, affected table/column counts, and safe next steps.
+    - No migration step runs and alembic_version remains at start_rev (no partial changes).
+    - Original non-AUTO publication_type, access_method, URLs, API settings, and baselines
+      remain completely unchanged.
+    - Repeated upgrade attempts fail identically with the same clean state.
+    """
     cfg = _make_alembic_cfg(disposable_pg_url)
     command.upgrade(cfg, start_rev)
 
     engine = create_engine(disposable_pg_url)
     try:
         expected = _seed_pg_dataset_for_revision(engine, start_rev)
-        command.upgrade(cfg, "head")
-        # URLs, API settings, monitoring_state, monitoring_history, and backfilled current_hash survive:
-        _assert_pg_urls_and_baselines_preserved(engine, expected)
-        _verify_pg_schema_matches_orm(engine)
-        # Expected to fail due to historical c4d8e92f1b0a unconditional AUTO rewrite:
+        before_tables = set(inspect(engine).get_table_names())
+        before_hbs_cols = {c["name"] for c in inspect(engine).get_columns("hbs_tables")}
+
+        # Attempt 1 and Attempt 2 must both abort cleanly with identical state
+        for _attempt in (1, 2):
+            with pytest.raises(RuntimeError) as exc_info:
+                command.upgrade(cfg, "head")
+            msg = str(exc_info.value)
+            assert "c4d8e92f1b0a" in msg
+            assert f"Current revision: {start_rev}" in msg
+            assert "sources: access_method=1, publication_type=1" in msg
+            assert "hbs_tables: access_method=1, publication_type=1" in msg
+            assert "docs/migration-runbook.md" in msg
+            assert "stamp head" in msg
+
+            with engine.connect() as conn:
+                current_rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
+                assert current_rev == start_rev
+
+            after_tables = set(inspect(engine).get_table_names())
+            after_hbs_cols = {c["name"] for c in inspect(engine).get_columns("hbs_tables")}
+            assert after_tables == before_tables
+            assert after_hbs_cols == before_hbs_cols
+            _assert_pg_types_preserved(engine, expected)
+
+            with engine.connect() as conn:
+                src = conn.execute(
+                    text("SELECT source_url, api_url, api_parameters, api_status FROM sources WHERE id = 1")
+                ).mappings().one()
+                assert src["source_url"] == expected["source_url"]
+                assert src["api_url"] == expected["source_api_url"]
+                assert src["api_parameters"] == expected["source_api_parameters"]
+                assert src["api_status"] == expected["source_api_status"]
+
+                tbl = conn.execute(
+                    text(
+                        "SELECT monitoring_endpoint_url, publication_target, publication_keywords, "
+                        "api_url, api_parameters FROM hbs_tables WHERE id = 10"
+                    )
+                ).mappings().one()
+                assert tbl["monitoring_endpoint_url"] == expected["table_monitoring_endpoint_url"]
+                assert tbl["publication_target"] == expected["table_publication_target"]
+                assert tbl["publication_keywords"] == expected["table_publication_keywords"]
+                assert tbl["api_url"] == expected["table_api_url"]
+                assert tbl["api_parameters"] == expected["table_api_parameters"]
+
+                ms = conn.execute(
+                    text("SELECT current_sha256 FROM monitoring_state WHERE table_id = 10")
+                ).scalar_one()
+                assert ms == expected["monitoring_state_sha256"]
+
+                mh = conn.execute(
+                    text("SELECT hash_value FROM monitoring_history WHERE id = 1")
+                ).scalar_one()
+                assert mh == expected["monitoring_history_hash"]
+    finally:
+        engine.dispose()
+
+
+def test_postgres_pre_c4d8_upgrade_not_crossing_c4d8_succeeds_then_c4d8_aborts(disposable_pg_url: str):
+    """Upgrading 9c1d3cdb7960 -> 1eb0d9315a5c does not cross c4d8e92f1b0a and succeeds,
+    then targeting c4d8e92f1b0a aborts with zero changes."""
+    cfg = _make_alembic_cfg(disposable_pg_url)
+    command.upgrade(cfg, "9c1d3cdb7960")
+
+    engine = create_engine(disposable_pg_url)
+    try:
+        expected = _seed_pg_dataset_for_revision(engine, "9c1d3cdb7960")
+
+        # Does NOT cross c4d8e92f1b0a -> allowed
+        command.upgrade(cfg, "1eb0d9315a5c")
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "1eb0d9315a5c"
         _assert_pg_types_preserved(engine, expected)
+
+        # Now targeting c4d8e92f1b0a directly -> blocked
+        with pytest.raises(RuntimeError, match="c4d8e92f1b0a"):
+            command.upgrade(cfg, "c4d8e92f1b0a")
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "1eb0d9315a5c"
+        _assert_pg_types_preserved(engine, expected)
+    finally:
+        engine.dispose()
+
+
+def test_postgres_pre_c4d8_auto_only_rows_upgrade_succeeds(disposable_pg_url: str):
+    """Populated pre-c4d8 DB whose rows are already AUTO upgrades cleanly to head."""
+    cfg = _make_alembic_cfg(disposable_pg_url)
+    command.upgrade(cfg, "1eb0d9315a5c")
+    now = datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
+
+    engine = create_engine(disposable_pg_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO sources (
+                        id, source_name, organization, source_url, publication_name,
+                        publication_type, frequency, access_method, api_status,
+                        failure_count, active, created_at, updated_at
+                    ) VALUES (
+                        1, 'Auto Source', 'RBI', 'https://rbi.org.in', 'Auto Pub',
+                        'AUTO', 'DAILY', 'AUTO', 'UNKNOWN', 0, true, :now, :now
+                    )
+                    """
+                ),
+                {"now": now},
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO hbs_tables (
+                        id, table_number, table_name, publication_type, access_method,
+                        retry_count, active, is_hidden, source_id, created_at, updated_at
+                    ) VALUES (
+                        10, '001', 'Auto Table', 'AUTO', 'AUTO', 0, true, false, 1, :now, :now
+                    )
+                    """
+                ),
+                {"now": now},
+            )
+        command.upgrade(cfg, "head")
+        _verify_pg_schema_matches_orm(engine)
+    finally:
+        engine.dispose()
+
+
+def test_postgres_pre_c4d8_guard_blocks_when_only_one_table_has_non_auto(disposable_pg_url: str):
+    """Even a single non-AUTO column in either sources or hbs_tables blocks upgrade."""
+    cfg = _make_alembic_cfg(disposable_pg_url)
+    command.upgrade(cfg, "1eb0d9315a5c")
+    now = datetime(2026, 12, 1, 10, 0, 0, tzinfo=timezone.utc)
+
+    engine = create_engine(disposable_pg_url)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO sources (
+                        id, source_name, organization, source_url, publication_name,
+                        publication_type, frequency, access_method, api_status,
+                        failure_count, active, created_at, updated_at
+                    ) VALUES (
+                        1, 'Auto Source', 'RBI', 'https://rbi.org.in', 'Auto Pub',
+                        'AUTO', 'DAILY', 'AUTO', 'UNKNOWN', 0, true, :now, :now
+                    )
+                    """
+                ),
+                {"now": now},
+            )
+            conn.execute(
+                text(
+                    """
+                    INSERT INTO hbs_tables (
+                        id, table_number, table_name, publication_type, access_method,
+                        retry_count, active, is_hidden, source_id, created_at, updated_at
+                    ) VALUES (
+                        10, '001', 'Mixed Table', 'AUTO', 'Excel', 0, true, false, 1, :now, :now
+                    )
+                    """
+                ),
+                {"now": now},
+            )
+        with pytest.raises(RuntimeError) as exc_info:
+            command.upgrade(cfg, "head")
+        msg = str(exc_info.value)
+        assert "hbs_tables: access_method=1" in msg
+        assert "sources:" not in msg
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT version_num FROM alembic_version")).scalar_one() == "1eb0d9315a5c"
+            acc = conn.execute(text("SELECT access_method FROM hbs_tables WHERE id = 10")).scalar_one()
+            assert acc == "Excel"
     finally:
         engine.dispose()
 

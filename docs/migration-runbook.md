@@ -1,10 +1,49 @@
-# PostgreSQL Migration Runbook (`e6f7a8b9c0d1` -> `f7a8b9c0d1e2`)
+# PostgreSQL Migration Runbook (`e6f7a8b9c0d1` -> `f1e21290c469`)
 
 > **Current live state (verified read-only):**
 > - Live PostgreSQL revision: `e6f7a8b9c0d1`
-> - Repository Alembic head: `f7a8b9c0d1e2` (`alter_sources_publication_name_to_text`)
-> - Change: Alters `sources.publication_name` from `VARCHAR(255)` to `TEXT` (idempotent check via `information_schema.columns`).
-> - Do **not** run this migration automatically during app startup or stamp the database. Execute as a separate explicitly approved maintenance step.
+> - Repository Alembic head: `f1e21290c469` (`reconcile_orm_schema`, forward-only)
+> - Pending revisions from `e6f7a8b9c0d1`: `f7a8b9c0d1e2` (`alter_sources_publication_name_to_text`) -> `f1e21290c469` (`reconcile_orm_schema`)
+> - Do **not** run migrations automatically during app startup or use `alembic stamp head`. Execute as a separate explicitly approved maintenance step.
+
+---
+
+## Pre-`c4d8e92f1b0a` Upgrade Restriction
+
+Historical revision `c4d8e92f1b0a` (`set_default_acquisition_type_to_auto`) unconditionally executes:
+
+```sql
+UPDATE hbs_tables SET publication_type = 'AUTO', access_method = 'AUTO';
+UPDATE sources SET publication_type = 'AUTO', access_method = 'AUTO';
+```
+
+All six historical migration files are preserved untouched for auditability. To prevent silent configuration loss on legacy databases, `alembic/env.py` enforces a **fail-closed online pre-upgrade guard**:
+
+- If the database is at `9c1d3cdb7960` or `1eb0d9315a5c`,
+- **and** the actual upgrade path crosses `c4d8e92f1b0a`,
+- **and** either `sources` or `hbs_tables` contains any non-`AUTO` (non-`NULL`) `publication_type` or `access_method` value,
+
+then `alembic upgrade` **aborts with a `RuntimeError` before executing any migration step**. No DDL runs, the transaction rolls back cleanly, `alembic_version` remains unchanged, and repeated attempts fail identically.
+
+**What upgrades are allowed directly:**
+- Fresh empty databases (no rows or only `AUTO` values).
+- Databases already at `c4d8e92f1b0a` or later (including `d5e6f7a8b9c0`, `e6f7a8b9c0d1`, and `f7a8b9c0d1e2`).
+- Upgrades that stop before `c4d8e92f1b0a` (for example, `9c1d3cdb7960` -> `1eb0d9315a5c`).
+
+**Recovery procedure if the guard blocks an upgrade:**
+1. **Do not** run `alembic stamp head`, bypass migration history, or modify historical migration files.
+2. **Do not** overwrite or delete existing rows to force the guard to pass.
+3. Take and verify a full custom-format `pg_dump` backup (Sections 1-2 below).
+4. Export the current revision and all `sources` / `hbs_tables` configuration values (`id`, `source_name`/`table_number`, `publication_type`, `access_method`, URLs, API settings, and hashes) for review:
+   ```powershell
+   psql -h 127.0.0.1 -p 5432 -U rbi_monitor -d rbi_monitor -c "
+     SELECT version_num FROM alembic_version;
+     SELECT id, source_name, publication_type, access_method FROM sources WHERE publication_type <> 'AUTO' OR access_method <> 'AUTO' ORDER BY id;
+     SELECT id, table_number, publication_type, access_method FROM hbs_tables WHERE (publication_type IS NOT NULL AND publication_type <> 'AUTO') OR (access_method IS NOT NULL AND access_method <> 'AUTO') ORDER BY id;
+   " > "pre_c4d8_config_audit_$timestamp.txt"
+   ```
+5. Restore the backup into a **disposable** PostgreSQL database to design and verify an explicitly approved maintenance procedure for that legacy database before scheduling any production change.
+6. Keep the live database untouched at its current revision until the maintenance procedure is separately reviewed and approved.
 
 ---
 
@@ -68,7 +107,7 @@ dropdb -h 127.0.0.1 -p 5432 -U rbi_monitor rbi_monitor_mig_test
 ```powershell
 # Confirm .env points to the target live PostgreSQL DB
 alembic current   # Expect: e6f7a8b9c0d1
-alembic heads     # Expect: f7a8b9c0d1e2 (head)
+alembic heads     # Expect: f1e21290c469 (head)
 alembic upgrade head
 ```
 
@@ -77,7 +116,7 @@ alembic upgrade head
 ## 5. Revision Verification
 
 ```powershell
-alembic current   # Expect: f7a8b9c0d1e2 (head)
+alembic current   # Expect: f1e21290c469 (head)
 python -c "from database.database import get_migration_status; s = get_migration_status(); print(s); assert s['is_up_to_date']"
 ```
 
@@ -117,14 +156,9 @@ Start the single-worker backend (`uvicorn backend.app:app --host 127.0.0.1 --por
 
 ## 7. Rollback & Recovery Procedure
 
-### Option A — Schema Downgrade (safe only if no row exceeds 255 characters)
+### Option A — Schema Downgrade (Not Supported Past `f1e21290c469`)
 
-```powershell
-psql -h 127.0.0.1 -p 5432 -U rbi_monitor -d rbi_monitor -c "SELECT MAX(LENGTH(publication_name)) FROM sources;"
-# Only proceed if max length <= 255:
-alembic downgrade e6f7a8b9c0d1
-alembic current   # Expect: e6f7a8b9c0d1
-```
+Revision `f1e21290c469` (`reconcile_orm_schema`) is **forward-only** and its `downgrade()` raises `NotImplementedError`. Use Option B (full backup restore) to roll back.
 
 ### Option B — Full Restore from Pre-Migration Backup (recommended if downgrade fails or data corruption occurs)
 
